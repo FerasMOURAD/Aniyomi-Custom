@@ -24,7 +24,11 @@ class SourceSearchPagingSource(
 
 class SourcePopularPagingSource(source: CatalogueSource) : SourcePagingSource(source) {
     override suspend fun requestNextPage(currentPage: Int): MangasPage {
-        return source.getPopularManga(currentPage)
+        val result = source.getPopularManga(currentPage)
+        if (source.id == 6842598531101194683L && currentPage == 1 && result.mangas.isNotEmpty() && result.mangas.all { it.url.contains("/tag/") }) {
+            return runCatching { source.getLatestUpdates(1) }.getOrDefault(result)
+        }
+        return result
     }
 }
 

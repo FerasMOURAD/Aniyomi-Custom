@@ -76,12 +76,62 @@ internal class HttpPageLoader(
             if (e is CancellationException) {
                 throw e
             }
-            source.getPageList(chapter.chapter)
+            var result = try {
+                source.getPageList(chapter.chapter)
+            } catch (pageError: Throwable) {
+                if (pageError is CancellationException) throw pageError
+                emptyList()
+            }
+            if (result.isEmpty() && (source.id == 6842598531101194683L || source.name.equals("Elite Babes", ignoreCase = true))) {
+                result = fallbackEliteBabesPages()
+            }
+            result
         }
         return pages.mapIndexed { index, page ->
             // Don't trust sources and use our own indexing
             ReaderPage(index, page.url, page.imageUrl)
         }
+    }
+
+    private suspend fun fallbackEliteBabesPages(): List<Page> = withIOContext {
+        try {
+            val url = source.getChapterUrl(chapter.chapter)
+            val request = okhttp3.Request.Builder()
+                .url(url)
+                .headers(source.headers)
+                .build()
+            val response = source.client.newCall(request).execute()
+            val body = response.body.string()
+            val document = org.jsoup.Jsoup.parse(body, url)
+            val direct = document.select(".list-gallery a[href^=https://cdn.], .list-gallery a[href*=/content/]")
+                .filter { it.absUrl("href").isNotBlank() }
+                .distinctBy { it.absUrl("href") }
+            if (direct.isNotEmpty()) {
+                return@withIOContext direct.mapIndexed { idx, a -> Page(idx, imageUrl = a.absUrl("href")) }
+            }
+            val subGalleries = document.select(".list-gallery:not(.static) figure:not(:has(a[href*=/video/])) a[href]")
+                .map { it.absUrl("href") }
+                .filter { it.isNotBlank() && !it.contains("/tag/") && !it.contains("/model/") && !it.contains("javascript:") && !it.endsWith("#") }
+                .distinct()
+            if (subGalleries.isNotEmpty()) {
+                val pages = mutableListOf<Page>()
+                for (gUrl in subGalleries.take(3)) {
+                    try {
+                        val subReq = okhttp3.Request.Builder().url(gUrl).headers(source.headers).build()
+                        val subRes = source.client.newCall(subReq).execute()
+                        val subDoc = org.jsoup.Jsoup.parse(subRes.body.string(), gUrl)
+                        subDoc.select(".list-gallery a[href^=https://cdn.], .list-gallery a[href*=/content/]").forEach { img ->
+                            val imgUrl = img.absUrl("href")
+                            if (imgUrl.isNotBlank() && pages.none { it.imageUrl == imgUrl }) {
+                                pages.add(Page(pages.size, imageUrl = imgUrl))
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                }
+                if (pages.isNotEmpty()) return@withIOContext pages
+            }
+        } catch (_: Throwable) {}
+        emptyList()
     }
 
     /**
