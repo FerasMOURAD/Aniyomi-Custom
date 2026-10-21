@@ -86,6 +86,67 @@ object ImageUtil {
         }
     }
 
+    fun isAnimatedAvif(source: BufferedSource): Boolean {
+        return try {
+            val peek = source.peek()
+            val bytes = ByteArray(128)
+            val bytesRead = peek.read(bytes)
+            if (bytesRead < 12) return false
+            // Check ftyp box: bytes 4..7 must be ftyp
+            if (bytes[4] != 0x66.toByte() || bytes[5] != 0x74.toByte() ||
+                bytes[6] != 0x79.toByte() || bytes[7] != 0x70.toByte()
+            ) {
+                return false
+            }
+            // Major brand or compatible brands contains avis (AVIF Image Sequence)
+            for (i in 8 until bytesRead - 3) {
+                if (bytes[i] == 0x61.toByte() &&
+                    bytes[i + 1] == 0x76.toByte() &&
+                    bytes[i + 2] == 0x69.toByte() &&
+                    bytes[i + 3] == 0x73.toByte()
+                ) {
+                    return true
+                }
+            }
+            false
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun getAvifDimensions(source: BufferedSource): Pair<Int, Int>? {
+        return try {
+            val peek = source.peek()
+            peek.request(32768L)
+            val toRead = peek.buffer.size.coerceAtMost(32768L).toInt()
+            val bytes = ByteArray(toRead)
+            peek.readFully(bytes)
+            // Find ispe box
+            for (i in 0 until bytes.size - 15) {
+                if (bytes[i] == 0x69.toByte() &&
+                    bytes[i + 1] == 0x73.toByte() &&
+                    bytes[i + 2] == 0x70.toByte() &&
+                    bytes[i + 3] == 0x65.toByte()
+                ) {
+                    val w = ((bytes[i + 8].toInt() and 0xFF) shl 24) or
+                        ((bytes[i + 9].toInt() and 0xFF) shl 16) or
+                        ((bytes[i + 10].toInt() and 0xFF) shl 8) or
+                        (bytes[i + 11].toInt() and 0xFF)
+                    val h = ((bytes[i + 12].toInt() and 0xFF) shl 24) or
+                        ((bytes[i + 13].toInt() and 0xFF) shl 16) or
+                        ((bytes[i + 14].toInt() and 0xFF) shl 8) or
+                        (bytes[i + 15].toInt() and 0xFF)
+                    if (w > 0 && h > 0) {
+                        return Pair(w, h)
+                    }
+                }
+            }
+            null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun getImageType(stream: InputStream): tachiyomi.decoder.ImageType? {
         val bytes = ByteArray(32)
 

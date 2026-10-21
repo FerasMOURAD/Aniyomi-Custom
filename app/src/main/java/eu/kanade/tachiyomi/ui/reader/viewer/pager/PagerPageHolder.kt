@@ -183,6 +183,9 @@ class PagerPageHolder(
     }
 
     private fun process(page: ReaderPage, imageSource: BufferedSource): BufferedSource {
+        if (ImageUtil.isAnimatedAvif(imageSource) || ImageUtil.isAnimatedAndSupported(imageSource)) {
+            return imageSource
+        }
         if (viewer.config.dualPageRotateToFit) {
             return rotateDualPage(imageSource)
         }

@@ -41,6 +41,18 @@ import eu.kanade.tachiyomi.util.system.animatorDurationScale
 import eu.kanade.tachiyomi.util.view.isVisibleOnScreen
 import okio.BufferedSource
 import tachiyomi.core.common.util.system.ImageUtil
+import android.graphics.Color
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import java.io.ByteArrayInputStream
+import java.io.File
+import android.webkit.WebResourceError
+import logcat.LogPriority
+import tachiyomi.core.common.util.system.logcat
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -173,7 +185,10 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     fun setImage(source: BufferedSource, isAnimated: Boolean, config: Config) {
         this.config = config
-        if (isAnimated) {
+        if (ImageUtil.isAnimatedAvif(source)) {
+            val dimensions = ImageUtil.getAvifDimensions(source)
+            setMotionImage(source, dimensions, null)
+        } else if (isAnimated) {
             prepareAnimatedImageView()
             setAnimatedImage(source, config)
         } else {
@@ -182,12 +197,203 @@ open class ReaderPageImageView @JvmOverloads constructor(
         }
     }
 
+    private var motionBytes: ByteArray? = null
+
+    private inner class MotionBridge(val webView: WebView) {
+        @JavascriptInterface
+        fun reportSize(w: Int, h: Int) {
+            if (w <= 0 || h <= 0) return
+            post {
+                if (isWebtoon) {
+                    val usableWidth = if (width > 0) width else resources.displayMetrics.widthPixels
+                    val newHeight = (usableWidth * (h.toFloat() / w.toFloat())).toInt()
+                    if (webView.layoutParams.height != newHeight) {
+                        webView.layoutParams = LayoutParams(MATCH_PARENT, newHeight)
+                        requestLayout()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun prepareMotionWebView(dimensions: Pair<Int, Int>?) {
+        if (pageView is MotionWebView) {
+            if (isWebtoon && dimensions != null && dimensions.first > 0) {
+                val screenWidth = if (width > 0) width else resources.displayMetrics.widthPixels
+                val targetHeight = (screenWidth * (dimensions.second.toFloat() / dimensions.first.toFloat())).toInt()
+                pageView?.layoutParams = LayoutParams(MATCH_PARENT, targetHeight)
+            }
+            return
+        }
+        removeView(pageView)
+
+        val webView = MotionWebView(context).apply {
+            settings.apply {
+                javaScriptEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                domStorageEnabled = false
+                loadsImagesAutomatically = true
+                blockNetworkImage = false
+                blockNetworkLoads = false
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
+                cacheMode = WebSettings.LOAD_NO_CACHE
+            }
+            setBackgroundColor(Color.TRANSPARENT)
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addJavascriptInterface(MotionBridge(this), "bridge")
+        }
+        pageView = webView
+        setOnClickListener { this@ReaderPageImageView.onViewClicked() }
+
+        val height = if (isWebtoon && dimensions != null && dimensions.first > 0) {
+            val screenWidth = if (width > 0) width else resources.displayMetrics.widthPixels
+            (screenWidth * (dimensions.second.toFloat() / dimensions.first.toFloat())).toInt()
+        } else {
+            MATCH_PARENT
+        }
+
+        addView(webView, MATCH_PARENT, height)
+    }
+
+    fun setMotionImage(
+        source: BufferedSource,
+        dimensions: Pair<Int, Int>?,
+        imageUrl: String?,
+    ) {
+        prepareMotionWebView(dimensions)
+        val webView = pageView as? MotionWebView ?: return
+
+        motionBytes = try {
+            source.peek().readByteArray()
+        } catch (e: Exception) {
+            null
+        }
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): WebResourceResponse? {
+                val url = request?.url?.toString() ?: return null
+                if (url.contains("motion.avif")) {
+                    try {
+                        val bytes = motionBytes ?: return null
+                        val stream = ByteArrayInputStream(bytes)
+                        val response = WebResourceResponse("image/avif", null, stream)
+                        response.responseHeaders = mapOf(
+                            "Access-Control-Allow-Origin" to "*",
+                            "Cache-Control" to "no-cache",
+                        )
+                        return response
+                    } catch (e: Exception) {
+                        logcat(LogPriority.ERROR, e) { "Failed to stream motion image" }
+                    }
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                this@ReaderPageImageView.onImageLoaded()
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?,
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    this@ReaderPageImageView.onImageLoadError()
+                }
+            }
+        }
+
+        val html = if (isWebtoon) {
+            """
+            <!DOCTYPE html>
+            <html>
+            <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <style>
+              * { margin: 0; padding: 0; box-sizing: border-box; }
+              html, body {
+                width: 100%;
+                height: 100%;
+                background-color: transparent;
+                overflow: hidden;
+              }
+              img {
+                width: 100%;
+                height: 100%;
+                display: block;
+                object-fit: fill;
+              }
+            </style>
+            </head>
+            <body>
+              <img src="https://aniyomi.localhost/motion.avif" />
+              <script>
+                window.addEventListener('load', function() {
+                  var img = document.querySelector('img');
+                  if (img && img.naturalWidth && img.naturalHeight && window.bridge) {
+                    window.bridge.reportSize(img.naturalWidth, img.naturalHeight);
+                  }
+                });
+              </script>
+            </body>
+            </html>
+            """.trimIndent()
+        } else {
+            """
+            <!DOCTYPE html>
+            <html>
+            <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <style>
+              * { margin: 0; padding: 0; box-sizing: border-box; }
+              html, body {
+                width: 100%;
+                height: 100%;
+                background-color: transparent;
+                overflow: hidden;
+                display: flex;
+                justify-content: center;
+                align-items: center;
+              }
+              img {
+                max-width: 100%;
+                max-height: 100%;
+                object-fit: contain;
+                display: block;
+              }
+            </style>
+            </head>
+            <body>
+              <img src="https://aniyomi.localhost/motion.avif" />
+            </body>
+            </html>
+            """.trimIndent()
+        }
+
+        webView.loadDataWithBaseURL("https://aniyomi.localhost/", html, "text/html", "UTF-8", null)
+    }
+
     fun recycle() = pageView?.let {
         when (it) {
             is SubsamplingScaleImageView -> it.recycle()
             is AppCompatImageView -> it.dispose()
+            is WebView -> {
+                it.stopLoading()
+                it.loadUrl("about:blank")
+            }
         }
         it.isVisible = false
+        motionBytes = null
     }
 
     /**
@@ -440,3 +646,9 @@ open class ReaderPageImageView @JvmOverloads constructor(
 }
 
 private const val MAX_ZOOM_SCALE = 5F
+
+private class MotionWebView(context: Context) : WebView(context) {
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        return false
+    }
+}

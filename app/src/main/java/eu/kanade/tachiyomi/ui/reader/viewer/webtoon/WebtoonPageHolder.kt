@@ -213,6 +213,9 @@ class WebtoonPageHolder(
     }
 
     private fun process(imageSource: BufferedSource): BufferedSource {
+        if (ImageUtil.isAnimatedAvif(imageSource) || ImageUtil.isAnimatedAndSupported(imageSource)) {
+            return imageSource
+        }
         if (viewer.config.dualPageRotateToFit) {
             return rotateDualPage(imageSource)
         }
