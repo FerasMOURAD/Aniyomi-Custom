@@ -73,6 +73,32 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+-keep,includedescriptorclasses class mihon.**$$serializer { *; }
+-keepclassmembers class mihon.** {
+    *** Companion;
+}
+-keepclasseswithmembers class mihon.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep class mihon.domain.extensionrepo.** { *; }
+-keep class mihon.data.extension.** { *; }
+
+-keep,includedescriptorclasses class tachiyomi.**$$serializer { *; }
+-keepclassmembers class tachiyomi.** {
+    *** Companion;
+}
+-keepclasseswithmembers class tachiyomi.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+-keepclassmembers class kotlinx.serialization.protobuf.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.protobuf.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keepattributes RuntimeVisibleAnnotations, RuntimeInvisibleAnnotations, Signature
+
 -keep class kotlinx.serialization.**
 -keepclassmembers class kotlinx.serialization.** {
     <methods>;

@@ -101,12 +101,40 @@ internal class MangaExtensionApi {
                 0x5B.toByte() -> json.decodeFromBufferedSource<List<ExtensionJsonObject>>(source)
                     .toExtensions(repoDir)
                 // "{..."
-                0x7B.toByte() -> json.decodeFromBufferedSource<NetworkMangaExtensionStore>(source)
-                    .extensionList!!
-                    .toExtensions(repoDir)
-                else -> protoBuf.decodeFromByteArray<NetworkMangaExtensionStore>(source.readByteArray())
-                    .extensionList!!
-                    .toExtensions(repoDir)
+                0x7B.toByte() -> {
+                    val store = json.decodeFromBufferedSource<NetworkMangaExtensionStore>(source)
+                    resolveStoreExtensions(store, repoDir)
+                }
+                else -> {
+                    val store = protoBuf.decodeFromByteArray<NetworkMangaExtensionStore>(source.readByteArray())
+                    resolveStoreExtensions(store, repoDir)
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveStoreExtensions(
+        store: NetworkMangaExtensionStore,
+        repoDir: String,
+    ): List<MangaExtension.Available> {
+        store.extensionList?.let { return it.toExtensions(repoDir) }
+
+        val listUrl = store.extensionListUrl ?: return emptyList()
+        val resolvedUrl = if (listUrl.startsWith("http://") || listUrl.startsWith("https://")) {
+            listUrl
+        } else {
+            "$repoDir/${listUrl.trimStart('/')}"
+        }
+        val listResponse = networkService.client.newCall(GET(resolvedUrl)).awaitSuccess()
+        val listDir = resolvedUrl.substringBeforeLast('/')
+        return listResponse.body.source().decompressIfGzipped().use { source ->
+            when (source.peek().readByte()) {
+                0x5B.toByte() -> json.decodeFromBufferedSource<List<ExtensionJsonObject>>(source)
+                    .toExtensions(listDir)
+                0x7B.toByte() -> json.decodeFromBufferedSource<NetworkMangaExtensionStore.ExtensionList>(source)
+                    .toExtensions(listDir)
+                else -> protoBuf.decodeFromByteArray<NetworkMangaExtensionStore.ExtensionList>(source.readByteArray())
+                    .toExtensions(listDir)
             }
         }
     }
@@ -189,12 +217,18 @@ internal class MangaExtensionApi {
     private fun NetworkMangaExtensionStore.ExtensionList.toExtensions(repoUrl: String): List<MangaExtension.Available> {
         return extensions.filterNot { isStrictNsfw(it.name, it.packageName) }.map { extension ->
             val lang = extension.sources.map { it.language }.toSet()
+            val apkUrl = extension.resources.apkUrl.let {
+                if (it.startsWith("http://") || it.startsWith("https://")) it else "$repoUrl/${it.trimStart('/')}"
+            }
+            val iconUrl = extension.resources.iconUrl.let {
+                if (it.startsWith("http://") || it.startsWith("https://")) it else "$repoUrl/${it.trimStart('/')}"
+            }
             MangaExtension.Available(
                 name = extension.name,
                 pkgName = extension.packageName,
                 versionName = extension.versionName,
                 versionCode = extension.versionCode,
-                libVersion = extension.extensionLib.toDouble(),
+                libVersion = extension.extensionLib.toDoubleOrNull() ?: 0.0,
                 lang = if (lang.size == 1) lang.first() else "all",
                 isNsfw = extension.contentWarning >= NetworkMangaExtensionStore.ContentWarning.MIXED,
                 sources = extension.sources.map { source ->
@@ -205,8 +239,8 @@ internal class MangaExtensionApi {
                         baseUrl = source.homeUrl,
                     )
                 },
-                apkUrl = extension.resources.apkUrl,
-                iconUrl = extension.resources.iconUrl,
+                apkUrl = apkUrl,
+                iconUrl = iconUrl,
                 repoUrl = repoUrl,
             )
         }
