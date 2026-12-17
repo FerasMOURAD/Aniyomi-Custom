@@ -16,8 +16,15 @@ import uy.kohesive.injekt.api.get
 @Serializable
 data class AniListRecommendation(
     val title: String,
-    val coverImage: String
-) : java.io.Serializable
+    val coverImage: String,
+    val alternateTitles: List<String> = emptyList(),
+) : java.io.Serializable {
+    fun allTitles(): List<String> =
+        (listOf(title) + alternateTitles)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+}
 
 class AniListRecommendations(
     private val networkHelper: NetworkHelper = Injekt.get(),
@@ -102,9 +109,19 @@ class AniListRecommendations(
             parsed.data.Media?.recommendations?.edges?.mapNotNull { edge ->
                 val rec = edge.node.mediaRecommendation
                 if (rec != null) {
+                    val primaryTitle = rec.title.english ?: rec.title.romaji ?: rec.title.userPreferred ?: "Unknown Title"
+                    val alternates = listOfNotNull(
+                        rec.title.english,
+                        rec.title.romaji,
+                        rec.title.userPreferred,
+                    )
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() && !it.equals(primaryTitle, ignoreCase = true) }
+                        .distinctBy { it.lowercase() }
                     AniListRecommendation(
-                        title = rec.title.english ?: rec.title.romaji ?: rec.title.userPreferred ?: "Unknown Title",
-                        coverImage = rec.coverImage.large
+                        title = primaryTitle,
+                        coverImage = rec.coverImage.large,
+                        alternateTitles = alternates,
                     )
                 } else null
             } ?: emptyList()

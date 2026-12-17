@@ -39,7 +39,9 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,11 +84,13 @@ import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.data.download.anime.model.AnimeDownload
 import eu.kanade.tachiyomi.source.anime.getNameForAnimeInfo
 import eu.kanade.tachiyomi.ui.browse.anime.extension.details.AnimeSourcePreferencesScreen
+import eu.kanade.tachiyomi.ui.entries.RecommendationResolver
 import eu.kanade.tachiyomi.ui.entries.anime.AnimeScreenModel
 import eu.kanade.tachiyomi.ui.entries.anime.AnimeSeasonItem
 import eu.kanade.tachiyomi.ui.entries.anime.EpisodeList
 import eu.kanade.tachiyomi.util.system.copyToClipboard
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import tachiyomi.domain.entries.anime.model.Anime
 import tachiyomi.domain.items.episode.model.Episode
 import tachiyomi.domain.items.episode.service.missingEntriesCount
@@ -542,10 +546,36 @@ private fun AnimeScreenSmallImpl(
                         contentType = EntryScreenItem.RECOMMENDATIONS,
                         span = { GridItemSpan(maxLineSpan) },
                     ) {
+                        val scope = rememberCoroutineScope()
+                        var resolvingTitle by remember { mutableStateOf<String?>(null) }
                         eu.kanade.presentation.entries.components.RecommendationsCarousel(
                             recommendations = state.recommendations,
-                            onClick = { title -> onSearch(title, true) },
-                            onMoreClick = { navigator.push(eu.kanade.tachiyomi.ui.entries.RecommendationsScreen(state.anime.title, state.recommendations, false)) },
+                            resolvingTitle = resolvingTitle,
+                            onClick = { rec ->
+                                if (resolvingTitle != null) return@RecommendationsCarousel
+                                resolvingTitle = rec.title
+                                scope.launch {
+                                    try {
+                                        RecommendationResolver.openAnimeRecommendation(
+                                            navigator = navigator,
+                                            sourceId = state.anime.source,
+                                            recommendation = rec,
+                                        )
+                                    } finally {
+                                        resolvingTitle = null
+                                    }
+                                }
+                            },
+                            onMoreClick = {
+                                navigator.push(
+                                    eu.kanade.tachiyomi.ui.entries.RecommendationsScreen(
+                                        title = state.anime.title,
+                                        recommendations = state.recommendations,
+                                        isManga = false,
+                                        sourceId = state.anime.source,
+                                    ),
+                                )
+                            },
                             modifier = Modifier.ignorePadding(offsetGridPaddingPx),
                         )
                     }
@@ -871,10 +901,36 @@ fun AnimeScreenLargeImpl(
                                 onRelatedLongClick = onRelatedAnimeLongClicked,
                                 relatedDisplayMode = relatedAnimeDisplayMode,
                             )
+                            val scope = rememberCoroutineScope()
+                            var resolvingTitle by remember { mutableStateOf<String?>(null) }
                             eu.kanade.presentation.entries.components.RecommendationsCarousel(
                                 recommendations = state.recommendations,
-                                onClick = { title -> onSearch(title, true) },
-                                onMoreClick = { navigator.push(eu.kanade.tachiyomi.ui.entries.RecommendationsScreen(state.anime.title, state.recommendations, false)) },
+                                resolvingTitle = resolvingTitle,
+                                onClick = { rec ->
+                                    if (resolvingTitle != null) return@RecommendationsCarousel
+                                    resolvingTitle = rec.title
+                                    scope.launch {
+                                        try {
+                                            RecommendationResolver.openAnimeRecommendation(
+                                                navigator = navigator,
+                                                sourceId = state.anime.source,
+                                                recommendation = rec,
+                                            )
+                                        } finally {
+                                            resolvingTitle = null
+                                        }
+                                    }
+                                },
+                                onMoreClick = {
+                                    navigator.push(
+                                        eu.kanade.tachiyomi.ui.entries.RecommendationsScreen(
+                                            title = state.anime.title,
+                                            recommendations = state.recommendations,
+                                            isManga = false,
+                                            sourceId = state.anime.source,
+                                        ),
+                                    )
+                                },
                             )
                         }
                     },

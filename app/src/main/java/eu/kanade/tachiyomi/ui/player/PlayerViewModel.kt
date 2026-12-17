@@ -114,6 +114,7 @@ import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.data.handlers.anime.AnimeDatabaseHandler
 import tachiyomi.domain.category.anime.interactor.GetAnimeCategories
 import tachiyomi.domain.custombuttons.interactor.GetCustomButtons
 import tachiyomi.domain.custombuttons.model.CustomButton
@@ -137,6 +138,8 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
 import java.io.InputStream
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Date
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
@@ -175,6 +178,7 @@ class PlayerViewModel @JvmOverloads constructor(
     private val getIncognitoState: GetAnimeIncognitoState = Injekt.get(),
     private val libraryPreferences: LibraryPreferences = Injekt.get(),
     uiPreferences: UiPreferences = Injekt.get(),
+    private val animeDatabaseHandler: AnimeDatabaseHandler = Injekt.get(),
 ) : ViewModel() {
 
     private val _currentPlaylist = MutableStateFlow<List<Episode>>(emptyList())
@@ -1095,6 +1099,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     override fun onCleared() {
+        flushWatchActivityAsync()
         if (currentEpisode.value != null) {
             saveWatchingProgress(currentEpisode.value!!)
             episodeToDownload?.let {
@@ -1651,6 +1656,83 @@ class PlayerViewModel @JvmOverloads constructor(
         }
     }
 
+    private val watchActivityLock = Any()
+    private var lastActivityTickMs: Long = 0L
+    private var pendingWatchDurationMs: Long = 0L
+    private var lastLoggedEpisodeId: Long = -1L
+
+    private fun recordWatchTick() {
+        if (incognitoMode) return
+        val now = System.currentTimeMillis()
+        var durationToFlush = 0L
+        synchronized(watchActivityLock) {
+            if (episodeId != lastLoggedEpisodeId) {
+                if (pendingWatchDurationMs > 0L) {
+                    durationToFlush = pendingWatchDurationMs
+                    pendingWatchDurationMs = 0L
+                }
+                lastLoggedEpisodeId = episodeId
+                lastActivityTickMs = now
+            } else {
+                if (lastActivityTickMs > 0L) {
+                    val delta = now - lastActivityTickMs
+                    // Count only active playback intervals (ignore long pauses/background gaps)
+                    if (delta in 1L..15_000L) {
+                        pendingWatchDurationMs += delta
+                    }
+                }
+                lastActivityTickMs = now
+
+                if (pendingWatchDurationMs >= 30_000L) {
+                    durationToFlush = pendingWatchDurationMs
+                    pendingWatchDurationMs = 0L
+                }
+            }
+        }
+        if (durationToFlush > 0L) {
+            viewModelScope.launchNonCancellable {
+                persistWatchActivity(durationToFlush)
+            }
+        }
+    }
+
+    private fun flushWatchActivityAsync() {
+        if (incognitoMode) return
+        val durationToFlush = synchronized(watchActivityLock) {
+            val d = pendingWatchDurationMs
+            pendingWatchDurationMs = 0L
+            lastActivityTickMs = 0L
+            d
+        }
+        if (durationToFlush > 0L) {
+            viewModelScope.launchNonCancellable {
+                persistWatchActivity(durationToFlush)
+            }
+        }
+    }
+
+    private suspend fun persistWatchActivity(durationMs: Long) {
+        val anime = currentAnime.value ?: return
+        val dayEpoch = Instant.ofEpochMilli(System.currentTimeMillis())
+            .atZone(ZoneId.systemDefault())
+            .toLocalDate()
+            .toEpochDay()
+        try {
+            animeDatabaseHandler.await {
+                animeActivityLogQueries.upsertActivity(
+                    animeId = anime.id,
+                    dayEpoch = dayEpoch,
+                    durationMs = durationMs.coerceAtLeast(0L),
+                    title = anime.title,
+                    author = anime.author,
+                    thumbnailUrl = anime.thumbnailUrl,
+                )
+            }
+        } catch (e: Exception) {
+            logcat(LogPriority.ERROR, throwable = e)
+        }
+    }
+
     /**
      * Called every time a second is reached in the player. Used to mark the flag of episode being
      * seen, update tracking services, enqueue downloaded episode deletion and download next episode.
@@ -1660,6 +1742,8 @@ class PlayerViewModel @JvmOverloads constructor(
         val currentEp = currentEpisode.value ?: return
         if (episodeId == -1L) return
         if (duration == 0) return
+
+        recordWatchTick()
 
         val seconds = position * 1000L
         val totalSeconds = duration * 1000L
@@ -1754,6 +1838,7 @@ class PlayerViewModel @JvmOverloads constructor(
     }
 
     fun saveCurrentEpisodeWatchingProgress() {
+        flushWatchActivityAsync()
         currentEpisode.value?.let { saveWatchingProgress(it) }
     }
 

@@ -34,7 +34,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,9 +68,11 @@ import eu.kanade.tachiyomi.data.download.manga.model.MangaDownload
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.manga.getNameForMangaInfo
 import eu.kanade.tachiyomi.ui.browse.manga.extension.details.MangaSourcePreferencesScreen
+import eu.kanade.tachiyomi.ui.entries.RecommendationResolver
 import eu.kanade.tachiyomi.ui.entries.manga.ChapterList
 import eu.kanade.tachiyomi.ui.entries.manga.MangaScreenModel
 import eu.kanade.tachiyomi.util.system.copyToClipboard
+import kotlinx.coroutines.launch
 import tachiyomi.domain.entries.manga.model.Manga
 import tachiyomi.domain.items.chapter.model.Chapter
 import tachiyomi.domain.items.chapter.service.missingChaptersCount
@@ -441,10 +445,36 @@ private fun MangaScreenSmallImpl(
                         key = EntryScreenItem.RECOMMENDATIONS,
                         contentType = EntryScreenItem.RECOMMENDATIONS,
                     ) {
+                        val scope = rememberCoroutineScope()
+                        var resolvingTitle by remember { mutableStateOf<String?>(null) }
                         eu.kanade.presentation.entries.components.RecommendationsCarousel(
                             recommendations = state.recommendations,
-                            onClick = { title -> onSearch(title, true) },
-                            onMoreClick = { navigator.push(eu.kanade.tachiyomi.ui.entries.RecommendationsScreen(state.manga.title, state.recommendations, true)) }
+                            resolvingTitle = resolvingTitle,
+                            onClick = { rec ->
+                                if (resolvingTitle != null) return@RecommendationsCarousel
+                                resolvingTitle = rec.title
+                                scope.launch {
+                                    try {
+                                        RecommendationResolver.openMangaRecommendation(
+                                            navigator = navigator,
+                                            sourceId = state.manga.source,
+                                            recommendation = rec,
+                                        )
+                                    } finally {
+                                        resolvingTitle = null
+                                    }
+                                }
+                            },
+                            onMoreClick = {
+                                navigator.push(
+                                    eu.kanade.tachiyomi.ui.entries.RecommendationsScreen(
+                                        title = state.manga.title,
+                                        recommendations = state.recommendations,
+                                        isManga = true,
+                                        sourceId = state.manga.source,
+                                    ),
+                                )
+                            },
                         )
                     }
 
@@ -678,10 +708,36 @@ fun MangaScreenLargeImpl(
                             onTagSearch = onTagSearch,
                             onCopyTagToClipboard = onCopyTagToClipboard,
                         )
+                        val scope = rememberCoroutineScope()
+                        var resolvingTitle by remember { mutableStateOf<String?>(null) }
                         eu.kanade.presentation.entries.components.RecommendationsCarousel(
                             recommendations = state.recommendations,
-                            onClick = { title -> onSearch(title, true) },
-                            onMoreClick = { navigator.push(eu.kanade.tachiyomi.ui.entries.RecommendationsScreen(state.manga.title, state.recommendations, true)) }
+                            resolvingTitle = resolvingTitle,
+                            onClick = { rec ->
+                                if (resolvingTitle != null) return@RecommendationsCarousel
+                                resolvingTitle = rec.title
+                                scope.launch {
+                                    try {
+                                        RecommendationResolver.openMangaRecommendation(
+                                            navigator = navigator,
+                                            sourceId = state.manga.source,
+                                            recommendation = rec,
+                                        )
+                                    } finally {
+                                        resolvingTitle = null
+                                    }
+                                }
+                            },
+                            onMoreClick = {
+                                navigator.push(
+                                    eu.kanade.tachiyomi.ui.entries.RecommendationsScreen(
+                                        title = state.manga.title,
+                                        recommendations = state.recommendations,
+                                        isManga = true,
+                                        sourceId = state.manga.source,
+                                    ),
+                                )
+                            },
                         )
                     }
                 },

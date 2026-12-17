@@ -38,6 +38,8 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.more.stats.data.AchievementsSummary
 import eu.kanade.presentation.more.stats.data.InsightsData
 import eu.kanade.tachiyomi.ui.stats.achievements.AchievementsScreen
+import eu.kanade.tachiyomi.ui.stats.recap.YearlyRecapScreen
+import java.time.LocalDate
 
 private fun formatDuration(ms: Long): String {
     val totalMinutes = ms / (1000L * 60)
@@ -68,6 +70,15 @@ fun InsightsStatsScreenContent(
                 totalTimeMs = data.totalConsumptionMs,
                 animeTimeMs = data.totalAnimeWatchTimeMs,
                 mangaTimeMs = data.totalMangaReadTimeMs,
+            )
+        }
+
+        // ── 1.5 Yearly Recap Promo Banner ─────────────────────────────────
+        item {
+            val currentYear = remember { LocalDate.now().year }
+            YearlyRecapBannerCard(
+                year = currentYear,
+                onClick = { navigator.push(YearlyRecapScreen(initialYear = currentYear)) },
             )
         }
 

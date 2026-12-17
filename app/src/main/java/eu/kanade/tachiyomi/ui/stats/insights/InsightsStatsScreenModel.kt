@@ -88,10 +88,23 @@ class InsightsStatsScreenModel(
             val systemZone = ZoneId.systemDefault()
             val today = LocalDate.now(systemZone)
 
-            val localDateSet = allDatesWithTime
+            val historyDates = allDatesWithTime
                 .filter { it.time > 0 }
                 .map { Instant.ofEpochMilli(it.time).atZone(systemZone).toLocalDate() }
-                .toSet()
+            val permanentMangaDates = try {
+                mangaHandler.awaitList { mangaActivityLogQueries.getAllDayEpochs() }
+                    .map { LocalDate.ofEpochDay(it) }
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val permanentAnimeDates = try {
+                animeHandler.awaitList { animeActivityLogQueries.getAllDayEpochs() }
+                    .map { LocalDate.ofEpochDay(it) }
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            val localDateSet = (historyDates + permanentMangaDates + permanentAnimeDates).toSet()
 
             // Calculate current streak
             var currentStreak = 0

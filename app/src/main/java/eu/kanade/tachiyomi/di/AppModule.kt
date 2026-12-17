@@ -91,6 +91,24 @@ class AppModule(val app: Application) : InjektModule {
                     setPragma(db, "foreign_keys = ON")
                     setPragma(db, "journal_mode = WAL")
                     setPragma(db, "synchronous = NORMAL")
+                    try {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS manga_activity_log(
+                                manga_id INTEGER NOT NULL,
+                                day_epoch INTEGER NOT NULL,
+                                duration_ms INTEGER NOT NULL DEFAULT 0,
+                                title TEXT NOT NULL DEFAULT '',
+                                author TEXT,
+                                thumbnail_url TEXT,
+                                PRIMARY KEY(manga_id, day_epoch)
+                            )
+                            """.trimIndent(),
+                        )
+                        db.execSQL(
+                            "CREATE INDEX IF NOT EXISTS manga_activity_log_day_epoch_index ON manga_activity_log(day_epoch)",
+                        )
+                    } catch (_: Throwable) {}
                 }
 
                 private fun setPragma(db: SupportSQLiteDatabase, pragma: String) {
@@ -119,6 +137,24 @@ class AppModule(val app: Application) : InjektModule {
                     setPragma(db, "synchronous = NORMAL")
                     try {
                         db.execSQL("ALTER TABLE animes ADD COLUMN memo BLOB NOT NULL DEFAULT x'7b7d'")
+                    } catch (_: Throwable) {}
+                    try {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS anime_activity_log(
+                                anime_id INTEGER NOT NULL,
+                                day_epoch INTEGER NOT NULL,
+                                duration_ms INTEGER NOT NULL DEFAULT 0,
+                                title TEXT NOT NULL DEFAULT '',
+                                author TEXT,
+                                thumbnail_url TEXT,
+                                PRIMARY KEY(anime_id, day_epoch)
+                            )
+                            """.trimIndent(),
+                        )
+                        db.execSQL(
+                            "CREATE INDEX IF NOT EXISTS anime_activity_log_day_epoch_index ON anime_activity_log(day_epoch)",
+                        )
                     } catch (_: Throwable) {}
                     try {
                         db.execSQL("ALTER TABLE episodes ADD COLUMN memo BLOB NOT NULL DEFAULT x'7b7d'")

@@ -66,6 +66,7 @@ import tachiyomi.core.common.util.lang.launchNonCancellable
 import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.data.handlers.manga.MangaDatabaseHandler
 import tachiyomi.domain.download.service.DownloadPreferences
 import tachiyomi.domain.entries.manga.interactor.GetManga
 import tachiyomi.domain.entries.manga.model.Manga
@@ -83,6 +84,7 @@ import tachiyomi.source.local.entries.manga.isLocal
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.time.Instant
+import java.time.ZoneId
 import java.util.Date
 
 /**
@@ -108,6 +110,7 @@ class ReaderViewModel @JvmOverloads constructor(
     private val getIncognitoState: GetMangaIncognitoState = Injekt.get(),
     private val libraryPreferences: LibraryPreferences = Injekt.get(),
     private val mangaRepository: MangaRepository = Injekt.get(),
+    private val mangaDatabaseHandler: MangaDatabaseHandler = Injekt.get(),
 ) : ViewModel() {
 
     private val mutableState = MutableStateFlow(State())
@@ -610,6 +613,28 @@ class ReaderViewModel @JvmOverloads constructor(
         if (sessionReadDuration > 0) {
             manga?.id?.let { mangaId ->
                 mangaRepository.incrementTotalReadDuration(mangaId, sessionReadDuration)
+            }
+        }
+
+        // Persist daily reading activity independently from visible history for Yearly Recap
+        manga?.let { currentManga ->
+            val dayEpoch = Instant.ofEpochMilli(readAt.time)
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate()
+                .toEpochDay()
+            try {
+                mangaDatabaseHandler.await {
+                    mangaActivityLogQueries.upsertActivity(
+                        mangaId = currentManga.id,
+                        dayEpoch = dayEpoch,
+                        durationMs = sessionReadDuration.coerceAtLeast(0L),
+                        title = currentManga.title,
+                        author = currentManga.author,
+                        thumbnailUrl = currentManga.thumbnailUrl,
+                    )
+                }
+            } catch (e: Exception) {
+                logcat(LogPriority.ERROR, throwable = e)
             }
         }
     }

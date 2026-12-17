@@ -1,0 +1,12 @@
+-- Permanent daily reading activity log for Yearly Recap (survives history deletion)
+CREATE TABLE IF NOT EXISTS manga_activity_log(
+    manga_id INTEGER NOT NULL,
+    day_epoch INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL DEFAULT '',
+    author TEXT,
+    thumbnail_url TEXT,
+    PRIMARY KEY(manga_id, day_epoch)
+);
+
+CREATE INDEX IF NOT EXISTS manga_activity_log_day_epoch_index ON manga_activity_log(day_epoch);

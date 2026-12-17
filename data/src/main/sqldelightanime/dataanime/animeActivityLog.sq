@@ -1,0 +1,64 @@
+CREATE TABLE anime_activity_log(
+    anime_id INTEGER NOT NULL,
+    day_epoch INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL DEFAULT '',
+    author TEXT,
+    thumbnail_url TEXT,
+    PRIMARY KEY(anime_id, day_epoch)
+);
+
+CREATE INDEX anime_activity_log_day_epoch_index ON anime_activity_log(day_epoch);
+
+upsertActivity:
+INSERT INTO anime_activity_log(anime_id, day_epoch, duration_ms, title, author, thumbnail_url)
+VALUES (:animeId, :dayEpoch, :durationMs, :title, :author, :thumbnailUrl)
+ON CONFLICT(anime_id, day_epoch)
+DO UPDATE SET
+    duration_ms = duration_ms + :durationMs,
+    title = CASE WHEN :title != '' THEN :title ELSE title END,
+    author = coalesce(:author, author),
+    thumbnail_url = coalesce(:thumbnailUrl, thumbnail_url)
+WHERE anime_id = :animeId AND day_epoch = :dayEpoch;
+
+seedActivityIfMissing:
+INSERT OR IGNORE INTO anime_activity_log(anime_id, day_epoch, duration_ms, title, author, thumbnail_url)
+VALUES (:animeId, :dayEpoch, :durationMs, :title, :author, :thumbnailUrl);
+
+getActivityInRange:
+SELECT
+    L.anime_id,
+    L.day_epoch,
+    L.duration_ms,
+    L.title AS log_title,
+    L.author AS log_author,
+    L.thumbnail_url AS log_thumbnail_url,
+    A.title AS anime_title,
+    A.author AS anime_author,
+    A.thumbnail_url AS anime_thumbnail_url,
+    A.source AS source,
+    A.favorite AS favorite,
+    A.cover_last_modified AS cover_last_modified
+FROM anime_activity_log L
+LEFT JOIN animes A ON A._id = L.anime_id
+WHERE L.day_epoch >= :startDayEpoch AND L.day_epoch <= :endDayEpoch;
+
+getAllDayEpochs:
+SELECT DISTINCT day_epoch
+FROM anime_activity_log
+ORDER BY day_epoch DESC;
+
+getAllHistoryForBackfill:
+SELECT
+    A._id AS anime_id,
+    A.title AS title,
+    A.author AS author,
+    A.thumbnail_url AS thumbnail_url,
+    H.last_seen AS last_seen,
+    EP.seen AS seen,
+    EP.total_seconds AS total_seconds,
+    EP.last_second_seen AS last_second_seen
+FROM animehistory H
+JOIN episodes EP ON EP._id = H.episode_id
+JOIN animes A ON A._id = EP.anime_id
+WHERE H.last_seen IS NOT NULL AND H.last_seen > 0;

@@ -1,0 +1,62 @@
+CREATE TABLE manga_activity_log(
+    manga_id INTEGER NOT NULL,
+    day_epoch INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL DEFAULT '',
+    author TEXT,
+    thumbnail_url TEXT,
+    PRIMARY KEY(manga_id, day_epoch)
+);
+
+CREATE INDEX manga_activity_log_day_epoch_index ON manga_activity_log(day_epoch);
+
+upsertActivity:
+INSERT INTO manga_activity_log(manga_id, day_epoch, duration_ms, title, author, thumbnail_url)
+VALUES (:mangaId, :dayEpoch, :durationMs, :title, :author, :thumbnailUrl)
+ON CONFLICT(manga_id, day_epoch)
+DO UPDATE SET
+    duration_ms = duration_ms + :durationMs,
+    title = CASE WHEN :title != '' THEN :title ELSE title END,
+    author = coalesce(:author, author),
+    thumbnail_url = coalesce(:thumbnailUrl, thumbnail_url)
+WHERE manga_id = :mangaId AND day_epoch = :dayEpoch;
+
+seedActivityIfMissing:
+INSERT OR IGNORE INTO manga_activity_log(manga_id, day_epoch, duration_ms, title, author, thumbnail_url)
+VALUES (:mangaId, :dayEpoch, :durationMs, :title, :author, :thumbnailUrl);
+
+getActivityInRange:
+SELECT
+    L.manga_id,
+    L.day_epoch,
+    L.duration_ms,
+    L.title AS log_title,
+    L.author AS log_author,
+    L.thumbnail_url AS log_thumbnail_url,
+    M.title AS manga_title,
+    M.author AS manga_author,
+    M.thumbnail_url AS manga_thumbnail_url,
+    M.source AS source,
+    M.favorite AS favorite,
+    M.cover_last_modified AS cover_last_modified
+FROM manga_activity_log L
+LEFT JOIN mangas M ON M._id = L.manga_id
+WHERE L.day_epoch >= :startDayEpoch AND L.day_epoch <= :endDayEpoch;
+
+getAllDayEpochs:
+SELECT DISTINCT day_epoch
+FROM manga_activity_log
+ORDER BY day_epoch DESC;
+
+getAllHistoryForBackfill:
+SELECT
+    M._id AS manga_id,
+    M.title AS title,
+    M.author AS author,
+    M.thumbnail_url AS thumbnail_url,
+    H.last_read AS last_read,
+    H.time_read AS time_read
+FROM history H
+JOIN chapters C ON C._id = H.chapter_id
+JOIN mangas M ON M._id = C.manga_id
+WHERE H.last_read IS NOT NULL AND H.last_read > 0;
