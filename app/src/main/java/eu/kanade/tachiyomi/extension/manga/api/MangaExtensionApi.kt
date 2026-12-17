@@ -51,21 +51,34 @@ internal class MangaExtensionApi {
 
     suspend fun findExtensions(): List<MangaExtension.Available> {
         return withIOContext {
-            getExtensionRepo.getAll()
-                .map { async { getExtensions(it) } }
-                .awaitAll()
-                .flatten()
+            val repos = getExtensionRepo.getAll()
+            if (repos.isEmpty()) return@withIOContext emptyList()
+
+            val results = repos.map { repo ->
+                async {
+                    runCatching { getExtensionsOrThrow(repo) }
+                }
+            }.awaitAll()
+
+            val successes = results.mapNotNull { it.getOrNull() }.flatten()
+            if (successes.isEmpty()) {
+                val firstFailure = results.firstNotNullOfOrNull { it.exceptionOrNull() }
+                if (firstFailure != null) {
+                    throw firstFailure
+                }
+            }
+            successes
         }
     }
 
-    private suspend fun getExtensions(extRepo: ExtensionRepo): List<MangaExtension.Available> {
+    private suspend fun getExtensionsOrThrow(extRepo: ExtensionRepo): List<MangaExtension.Available> {
         val repoBaseUrl = extRepo.baseUrl
         return try {
             fetchExtensionList(resolveIndexUrl(repoBaseUrl))
                 .filter { it.libVersion in MangaExtensionLoader.SUPPORTED_LIB_VERSIONS }
         } catch (e: Throwable) {
             logcat(LogPriority.ERROR, e) { "Failed to get extensions from $repoBaseUrl" }
-            emptyList()
+            throw e
         }
     }
 

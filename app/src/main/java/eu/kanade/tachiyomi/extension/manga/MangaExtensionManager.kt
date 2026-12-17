@@ -142,9 +142,12 @@ class MangaExtensionManager(
     suspend fun findAvailableExtensions() {
         val extensions: List<MangaExtension.Available> = try {
             api.findExtensions()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             logcat(LogPriority.ERROR, e)
-            withUIContext { context.toast(MR.strings.extension_api_error) }
+            withUIContext {
+                context.toast("Extension repo error: ${e.message ?: e::class.java.simpleName}")
+            }
             emptyList()
         }
 
